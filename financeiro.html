@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
+<script src="racko-auth.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>rackō · financeiro</title>
@@ -401,7 +402,7 @@ body{background:var(--bg);color:var(--text);font-family:'DM Mono',monospace;min-
     <button class="nav-btn" onclick="showPage('metas',this)">metas</button>
     <button class="nav-btn" onclick="showPage('categorias',this)">categorias</button>
     <button class="nav-btn" onclick="showPage('relatorio',this)">relatório</button>
-    <button class="nav-btn" onclick="showPage('configuracoes',this)">⚙ senhas</button>
+    <button class="nav-btn" onclick="showPage('configuracoes',this)">⚙ minha senha</button>
   </div>
 
   <div class="main">
@@ -754,36 +755,21 @@ body{background:var(--bg);color:var(--text);font-family:'DM Mono',monospace;min-
   </div>
 </div>
 
-    <!-- CONFIGURAÇÕES DE SENHAS -->
+    <!-- MINHA SENHA -->
     <div class="page" id="page-configuracoes">
       <div class="insight-card info" style="margin-bottom:14px">
-        <div class="insight-title">⚙ gerenciar senhas de acesso</div>
-        <div class="insight-text">Altere as senhas de acesso ao sistema. As mudanças entram em vigor no próximo login.</div>
+        <div class="insight-title">⚙ minha senha</div>
+        <div class="insight-text">Troque a senha da conta com a qual você está logada. As senhas das outras pessoas são redefinidas pelo painel do Supabase (Authentication → Users).</div>
       </div>
       <div class="form-card">
-        <div class="section-title">senha master (Kenya)</div>
-        <div style="font-size:11px;color:var(--text3);margin-bottom:10px;line-height:1.6">Acesso completo ao CRM + botão do financeiro.</div>
-        <div class="form-row"><label>nova senha</label><input type="password" id="cfg-master" placeholder="nova senha…"></div>
-        <div class="form-row"><label>confirmar</label><input type="password" id="cfg-master-conf" placeholder="repita a senha…"></div>
-        <button class="btn-primary" onclick="salvarSenha('senha_master','cfg-master','cfg-master-conf')">salvar senha master</button>
-      </div>
-      <div class="form-card">
-        <div class="section-title">senha colaboradora</div>
-        <div style="font-size:11px;color:var(--text3);margin-bottom:10px;line-height:1.6">Acesso ao CRM sem acesso ao financeiro.</div>
-        <div class="form-row"><label>nova senha</label><input type="password" id="cfg-colab" placeholder="nova senha…"></div>
-        <div class="form-row"><label>confirmar</label><input type="password" id="cfg-colab-conf" placeholder="repita a senha…"></div>
-        <button class="btn-primary" onclick="salvarSenha('senha_colaboradora','cfg-colab','cfg-colab-conf')">salvar senha colaboradora</button>
-      </div>
-      <div class="form-card">
-        <div class="section-title">senha financeiro</div>
-        <div style="font-size:11px;color:var(--text3);margin-bottom:10px;line-height:1.6">Acesso a esta tela do financeiro.</div>
-        <div class="form-row"><label>nova senha</label><input type="password" id="cfg-fin" placeholder="nova senha…"></div>
-        <div class="form-row"><label>confirmar</label><input type="password" id="cfg-fin-conf" placeholder="repita a senha…"></div>
-        <button class="btn-primary" onclick="salvarSenha('senha_financeiro','cfg-fin','cfg-fin-conf')">salvar senha financeiro</button>
+        <div class="section-title">nova senha</div>
+        <div class="form-row"><label>nova senha</label><input type="password" id="cfg-nova" placeholder="mínimo 8 caracteres…" autocomplete="new-password"></div>
+        <div class="form-row"><label>confirmar</label><input type="password" id="cfg-nova-conf" placeholder="repita a senha…" autocomplete="new-password"></div>
+        <button class="btn-primary" onclick="alterarMinhaSenha()">salvar minha senha</button>
       </div>
       <div class="insight-card warn">
         <div class="insight-title">⚠ atenção</div>
-        <div class="insight-text">Após alterar uma senha, use a nova senha no próximo acesso. Anote em local seguro antes de salvar.</div>
+        <div class="insight-text">Use uma senha longa e que você não usa em outros lugares. Depois de trocar, o novo acesso vale já no próximo login.</div>
       </div>
     </div>
 
@@ -2252,54 +2238,31 @@ function gerarPDF(){
 }
 
 // ── AUTENTICAÇÃO ──────────────────────────────────────────────────────────────
-async function tentarLogin(){
-  const senha=document.getElementById('loginSenha').value.trim();
-  const erroEl=document.getElementById('loginErro');
-  if(!senha){erroEl.textContent='informe a senha';return}
-  erroEl.textContent='verificando…';
-  try{
-    const configs=await sbGet('racko_config_acesso','');
-    const senhaFin=configs.find(c=>c.chave==='senha_financeiro')?.valor||'financeiro2026';
-    if(senha===senhaFin){
-      document.getElementById('loginScreen').classList.add('hidden');
-      document.getElementById('loadingScreen').style.display='flex';
-      document.getElementById('app').style.display='none';
-      erroEl.textContent='';
-      init();
-    }else{
-      erroEl.textContent='senha incorreta';
-      document.getElementById('loginSenha').value='';
-    }
-  }catch(e){erroEl.textContent='erro de conexão — tente novamente'}
+function tentarLogin(){
+  var e=document.getElementById('loginErro');
+  if(e)e.textContent='falta o arquivo racko-auth.js no GitHub (mesma pasta do financeiro.html)';
 }
 
 function sair(){
-  document.getElementById('app').style.display='none';
-  document.getElementById('loginScreen').classList.remove('hidden');
-  document.getElementById('loginSenha').value='';
-  document.getElementById('loginErro').textContent='';
+  if(window.rackoAuth)rackoAuth.logout();
 }
 
-// ── CONFIGURAÇÕES DE SENHAS ───────────────────────────────────────────────────
-async function salvarSenha(chave,idNova,idConf){
-  const nova=document.getElementById(idNova)?.value.trim();
-  const conf=document.getElementById(idConf)?.value.trim();
+// ── MINHA SENHA (Supabase Auth) ───────────────────────────────────────────────
+async function alterarMinhaSenha(){
+  const nova=document.getElementById('cfg-nova')?.value||'';
+  const conf=document.getElementById('cfg-nova-conf')?.value||'';
   if(!nova){showToast('⚠ informe a nova senha');return}
-  if(nova.length<4){showToast('⚠ senha deve ter pelo menos 4 caracteres');return}
+  if(nova.length<8){showToast('⚠ use pelo menos 8 caracteres');return}
   if(nova!==conf){showToast('⚠ as senhas não coincidem');return}
+  if(!window.rackoAuth){showToast('✗ login indisponível');return}
   setSyncing();
-  try{
-    const configs=await sbGet('racko_config_acesso',`chave=eq.${chave}`);
-    if(configs.length){
-      await sbUpdate('racko_config_acesso',configs[0].id,{valor:nova,updated_at:new Date().toISOString()});
-    }else{
-      await sbInsert('racko_config_acesso',[{chave,valor:nova}]);
-    }
+  const r=await rackoAuth.changePassword(nova);
+  if(r.ok){
     setSynced();
-    document.getElementById(idNova).value='';
-    document.getElementById(idConf).value='';
+    document.getElementById('cfg-nova').value='';
+    document.getElementById('cfg-nova-conf').value='';
     showToast('✓ senha alterada com sucesso!');
-  }catch(e){setSyncError();showToast('✗ erro ao salvar: '+e.message)}
+  }else{setSyncError();showToast('✗ não foi possível alterar: '+r.erro)}
 }
 
 // ── TRANSFERÊNCIA ENTRE CONTAS ────────────────────────────────────────────────
@@ -2380,7 +2343,7 @@ const fmt=v=>'R$ '+Math.abs(Number(v)).toLocaleString('pt-BR',{minimumFractionDi
 const fmtData=d=>d?new Date(d+'T12:00:00').toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}):'—';
 function showToast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),3500)}
 
-init();
+// init() agora só roda depois do login (ver bloco no fim do script)
 
 // ══════════════════════════════
 // LANÇAMENTO POR VOZ COM IA
@@ -2638,6 +2601,16 @@ function preencherFormVoz(lanc, textoOriginal){
   }
 }
 
+
+// ── Entrada automática: só perfil master vê o financeiro (racko-auth.js) ──
+(function(){
+  if(!window.rackoAuth||!rackoAuth.loggedIn())return;
+  if(!rackoAuth.isMaster()){rackoAuth.blockPage('o financeiro é restrito à administradora');return}
+  document.getElementById('loginScreen').classList.add('hidden');
+  document.getElementById('loadingScreen').style.display='flex';
+  document.getElementById('app').style.display='none';
+  init();
+})();
 </script>
 </body>
 </html>

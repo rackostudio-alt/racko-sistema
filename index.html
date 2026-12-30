@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
+<script src="racko-auth.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>rackō — sistema integrado</title>
@@ -333,7 +334,7 @@ tr:hover td{background:rgba(201,168,76,.04);cursor:pointer}
     <button class="topnav-tab" onclick="goScreen('relatorio')">③ Relatório</button>
   </div>
   <div id="btnFinanceiro" style="display:none">
-    <a href="financeiro.html" target="_blank" style="background:rgba(212,168,58,0.15);border:1px solid rgba(212,168,58,0.35);color:#d4a83a;font-family:'Rajdhani',sans-serif;font-size:10px;letter-spacing:2px;text-transform:uppercase;padding:8px 16px;text-decoration:none;transition:all .2s;white-space:nowrap">→ financeiro</a>
+    <a href="financeiro.html" style="background:rgba(212,168,58,0.15);border:1px solid rgba(212,168,58,0.35);color:#d4a83a;font-family:'Rajdhani',sans-serif;font-size:10px;letter-spacing:2px;text-transform:uppercase;padding:8px 16px;text-decoration:none;transition:all .2s;white-space:nowrap">→ financeiro</a>
   </div>
   <button onclick="sair()" style="background:transparent;border:1px solid rgba(255,255,255,0.1);color:#a89880;font-family:'Rajdhani',sans-serif;font-size:10px;letter-spacing:2px;text-transform:uppercase;padding:8px 14px;cursor:pointer;transition:all .2s;white-space:nowrap;margin-left:8px" onmouseover="this.style.borderColor='rgba(217,83,79,0.4)';this.style.color='#d88a7a'" onmouseout="this.style.borderColor='rgba(255,255,255,0.1)';this.style.color='#a89880'">sair</button>
 </div>
@@ -1435,14 +1436,18 @@ async function diagnosticoCRM(){
 }
 
 function saveToCRM(d){
+  // Devolve a promessa do envio à nuvem (para a tela esperar antes de recarregar a lista).
+  // A NUVEM VEM PRIMEIRO: a cópia local pode falhar (memória do navegador cheia) sem impedir o salvamento.
+  let envio=Promise.resolve(false);
+  let record=null,records=[],existingIdx=-1;
   try{
-    const records=JSON.parse(localStorage.getItem('racko_crm')||'[]');
+    try{records=JSON.parse(localStorage.getItem('racko_crm')||'[]');}catch(e){records=[];}
     const opts=d.opts||[];
     const totalVal=opts.reduce((a,b)=>a+(b.value||0),0);
     // Usa orc_id fixo da sessão — não nome+data — para identificar "mesmo orçamento"
     const sessionId = _currentOrcId;
-    const existingIdx=records.findIndex(r=>r.id===sessionId);
-    const record={
+    existingIdx=records.findIndex(r=>r.id===sessionId);
+    record={
       key:sessionId,id:sessionId,
       createdAt:existingIdx>=0?records[existingIdx].createdAt:new Date().toISOString(),
       updatedAt:new Date().toISOString(),
@@ -1451,7 +1456,7 @@ function saveToCRM(d){
       pers:d.fPers,desc:d.fDesc,prazo:d.fPrazo,valid:d.fValid,
       opts,totalVal,pgto:d.pgtoLines||'',
       inclusos:d.inclusos||[],
-      fotos:d.fotos||[],
+      fotos:[], // fotos (base64) não ficam mais guardadas aqui: enchiam a memória do navegador e travavam o salvamento
       status:existingIdx>=0?records[existingIdx].status:'enviado',
       followUp:existingIdx>=0?records[existingIdx].followUp:'',
       notas:existingIdx>=0?records[existingIdx].notas:'',
@@ -1459,10 +1464,6 @@ function saveToCRM(d){
       dataEntrega:existingIdx>=0?records[existingIdx].dataEntrega:'',
       pedidoFinanceiro:existingIdx>=0?records[existingIdx].pedidoFinanceiro:''
     };
-    if(existingIdx>=0)records[existingIdx]=record;else records.unshift(record);
-    localStorage.setItem('racko_crm',JSON.stringify(records));
-
-    // Salvar também no Supabase (nuvem) — agora com confirmação real e aviso visível se falhar
     const sbData={
       orc_id:record.id,nome:record.nome,tel:record.tel,email:record.email,
       data:document.getElementById('f-data').value||new Date().toISOString().split('T')[0],
@@ -1472,8 +1473,24 @@ function saveToCRM(d){
       total_val:record.totalVal,pgto:record.pgto,
       status:record.status,contatos:record.contatos,pedido_financeiro:record.pedidoFinanceiro||null
     };
-    enviarOrcParaSupabase(record.id,sbData);
-  }catch(e){console.warn('CRM save error:',e);}
+    // 1) nuvem (com confirmação real e aviso visível se falhar)
+    envio=enviarOrcParaSupabase(record.id,sbData);
+  }catch(e){
+    console.error('CRM — erro ao montar o orçamento:',e);
+    showToast('✗ Erro ao preparar o orçamento para o CRM: '+String(e&&e.message||e).substring(0,120));
+    return envio;
+  }
+  // 2) cópia local (segurança contra falta de internet). Se não couber, avisa — mas a nuvem já foi acionada.
+  try{
+    if(existingIdx>=0)records[existingIdx]=record;else records.unshift(record);
+    // tira as fotos pesadas dos registros antigos também (liberam espaço sem perder dados do orçamento)
+    const leve=records.map(r=>(r&&r.fotos&&r.fotos.length)?{...r,fotos:[]}:r);
+    localStorage.setItem('racko_crm',JSON.stringify(leve));
+  }catch(e){
+    console.warn('CRM — cópia local não coube na memória do navegador:',e);
+    showToast('⚠ Memória do navegador cheia: o orçamento foi enviado à nuvem, mas não ficou cópia neste aparelho.');
+  }
+  return envio;
 }
 
 // ══════════════════════════════
@@ -1677,9 +1694,10 @@ function mostrarPreview(label,bodyHTML){
 
 function gerarPDFCliente(){
   const d=getPDFData();
-  saveToCRM(d);
+  const envio=saveToCRM(d);
   limparRascunho();
-  loadCRMRecords(); // mantém a lista do CRM atualizada em memória
+  // só recarrega a lista DEPOIS que o envio terminou (antes, a lista carregava antes do orçamento chegar)
+  Promise.resolve(envio).then(()=>loadCRMRecords()).then(()=>{try{renderMetrics();renderLista();}catch(e){}}).catch(()=>{});
   mostrarPreview('Orçamento do cliente — pré-visualização',buildClientBody(d));
 }
 
@@ -2326,44 +2344,11 @@ async function confirmarEfetivar(id,totalVal){
 // ══════════════════════════════
 let nivelAcesso=''; // 'master' ou 'colaboradora'
 
-// Senhas padrão caso o Supabase não responda
-const SENHA_MASTER_DEFAULT='racko2026';
-const SENHA_COLAB_DEFAULT='colabora2026';
-
-async function tentarLogin(){
-  const senha=document.getElementById('loginSenha').value.trim();
-  const erroEl=document.getElementById('loginErro');
-  if(!senha){erroEl.textContent='informe a senha';return}
-  erroEl.textContent='verificando…';
-
-  // Primeiro testa com senhas padrão (sem precisar do Supabase)
-  // para garantir acesso mesmo com conexão lenta
-  let senhaM=SENHA_MASTER_DEFAULT;
-  let senhaC=SENHA_COLAB_DEFAULT;
-
-  // Tenta buscar senhas atualizadas do Supabase com timeout de 5 segundos
-  try{
-    const timeoutPromise=new Promise((_,reject)=>setTimeout(()=>reject(new Error('timeout')),5000));
-    const configs=await Promise.race([sbGet('racko_config_acesso',''),timeoutPromise]);
-    senhaM=configs.find(c=>c.chave==='senha_master')?.valor||SENHA_MASTER_DEFAULT;
-    senhaC=configs.find(c=>c.chave==='senha_colaboradora')?.valor||SENHA_COLAB_DEFAULT;
-  }catch(e){
-    // Usa senhas padrão se Supabase não responder
-    console.warn('Usando senhas padrão — Supabase indisponível');
-  }
-
-  if(senha===senhaM){
-    nivelAcesso='master';
-    document.getElementById('btnFinanceiro').style.display='block';
-    entrar();
-  }else if(senha===senhaC){
-    nivelAcesso='colaboradora';
-    document.getElementById('btnFinanceiro').style.display='none';
-    entrar();
-  }else{
-    erroEl.textContent='senha incorreta';
-    document.getElementById('loginSenha').value='';
-  }
+// Login agora é feito por e-mail + senha no Supabase Auth (arquivo racko-auth.js).
+function tentarLogin(){
+  // Tela de senha antiga desativada: o login vem do racko-auth.js
+  var e=document.getElementById('loginErro');
+  if(e)e.textContent='falta o arquivo racko-auth.js no GitHub (mesma pasta do index.html)';
 }
 
 async function entrar(){
@@ -2375,12 +2360,7 @@ async function entrar(){
 }
 
 function sair(){
-  nivelAcesso='';
-  document.getElementById('sistemaApp').style.display='none';
-  document.getElementById('loginScreen').classList.remove('hidden');
-  document.getElementById('loginSenha').value='';
-  document.getElementById('loginErro').textContent='';
-  document.getElementById('btnFinanceiro').style.display='none';
+  if(window.rackoAuth)rackoAuth.logout();
 }
 
 // Init
@@ -2388,6 +2368,14 @@ document.getElementById('f-data').value=new Date().toISOString().split('T')[0];
 
 // Init
 document.getElementById('f-data').value=new Date().toISOString().split('T')[0];
+
+// ── Entrada automática quando já existe login válido (racko-auth.js) ──
+(function(){
+  if(!window.rackoAuth||!rackoAuth.loggedIn())return;
+  nivelAcesso=rackoAuth.isMaster()?'master':'colaboradora';
+  document.getElementById('btnFinanceiro').style.display=rackoAuth.isMaster()?'block':'none';
+  entrar();
+})();
 </script>
 </body>
 </html>
